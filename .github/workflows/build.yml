@@ -56,7 +56,7 @@ jobs:
           exit-code: true
           write-comment: false
           dockerhub-user: ${{ vars.DOCKER_USERNAME }}
-          dockerhub-password: ${{ secrets.DOCKER_PASSWORD }}
+          dockerhub-password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Smoke test (container starts and keeps running)
         run: |
@@ -105,4 +105,4 @@ jobs:
       registry-auths: |
         - registry: docker.io
           username: ${{ vars.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
