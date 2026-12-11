@@ -1,0 +1,59 @@
+name: Deploy to Kubernetes
+
+# Manual only: run it from the Actions tab with "Run workflow".
+# It never runs on push, so it does not fail while the server is offline.
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy (full commit SHA). Leave empty to use the latest commit on the selected branch."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+
+  deploy:
+    name: Deploy to Kubernetes cluster
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
+
+    steps:
+      - name: Check image tag format
+        run: |
+          if ! [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid image tag: $IMAGE_TAG"
+            exit 1
+          fi
+          echo "Deploying tag: $IMAGE_TAG"
+
+      - name: Deploy to K8s via SSH
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.K8S_HOST }}
+          username: ${{ secrets.K8S_USER }}
+          key: ${{ secrets.K8S_SSH_KEY }}
+          envs: IMAGE_TAG
+          script: |
+            export KUBECONFIG=/home/deployuser/.kube/config
+
+            kubectl set env deployment/flask-api-deployment \
+              GIT_SHA=$IMAGE_TAG \
+              -n notes-app
+
+            kubectl set image deployment/flask-web-deployment \
+              flask-web=${{ vars.DOCKER_USERNAME }}/notes-web:$IMAGE_TAG \
+              -n notes-app
+
+            kubectl set image deployment/flask-api-deployment \
+              flask-api=${{ vars.DOCKER_USERNAME }}/notes-api:$IMAGE_TAG \
+              -n notes-app
+
+            kubectl rollout status deployment/flask-web-deployment \
+              -n notes-app --timeout=120s
+
+            kubectl rollout status deployment/flask-api-deployment \
+              -n notes-app --timeout=120s

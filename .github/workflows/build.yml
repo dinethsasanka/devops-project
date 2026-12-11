@@ -1,0 +1,108 @@
+name: Build and Push
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Every action is pinned to a full commit SHA. The comment shows the matching
+# version tag. Dependabot (.github/dependabot.yml) opens pull requests to update them.
+
+jobs:
+
+  # 1. Build each image locally, scan it for CVEs, and check that the container starts.
+  #    Nothing is pushed here. GitHub Builder cannot load images into the runner,
+  #    so this job uses the individual Docker actions.
+  test:
+    name: Test ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - image: notes-web
+            file: Dockerfile
+          - image: notes-api
+            file: Dockerfile.api
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and load into Docker
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          load: true
+          tags: ${{ matrix.image }}:test
+          cache-from: type=gha,scope=test-${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=test-${{ matrix.image }}
+
+      # Fails the job if the image has a critical or high CVE that has a fix available.
+      # Because "build" needs "test", a failed scan also stops the push.
+      - name: Scan for CVEs with Docker Scout
+        uses: docker/scout-action@b265cd48f8a1451d2680815b3e8dc4ed65ee16e7 # v1.30.0
+        with:
+          command: cves
+          image: local://${{ matrix.image }}:test
+          only-severities: critical,high
+          only-fixed: true
+          exit-code: true
+          write-comment: false
+          dockerhub-user: ${{ vars.DOCKER_USERNAME }}
+          dockerhub-password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Smoke test (container starts and keeps running)
+        run: |
+          docker run -d --name smoke ${{ matrix.image }}:test
+          sleep 10
+          if [ "$(docker inspect -f '{{.State.Running}}' smoke)" != "true" ]; then
+            echo "Container exited early. Logs:"
+            docker logs smoke
+            exit 1
+          fi
+          docker logs smoke
+          docker rm -f smoke
+
+  # 2. Build and push with Docker GitHub Builder, only after the tests pass.
+  #    On pull requests it builds but does not push.
+  build:
+    name: Build and push ${{ matrix.image }}
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - image: notes-web
+            file: Dockerfile
+          - image: notes-api
+            file: Dockerfile.api
+    uses: docker/github-builder/.github/workflows/build.yml@484676bccc2a2e573625b1b506d935e1224ee334 # v1.21.0
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      output: image
+      push: ${{ github.event_name != 'pull_request' }}
+      context: .
+      file: ${{ matrix.file }}
+      platforms: linux/amd64
+      cache: true
+      cache-scope: ${{ matrix.image }}
+      sbom: true
+      set-meta-labels: true
+      set-meta-annotations: true
+      meta-images: ${{ vars.DOCKER_USERNAME }}/${{ matrix.image }}
+      meta-tags: |
+        type=raw,value=latest,enable={{is_default_branch}}
+        type=raw,value=${{ github.sha }}
+    secrets:
+      registry-auths: |
+        - registry: docker.io
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
