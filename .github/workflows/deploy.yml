@@ -31,7 +31,7 @@ jobs:
           echo "Deploying tag: $IMAGE_TAG"
 
       - name: Deploy to K8s via SSH
-        uses: appleboy/ssh-action@v1.0.0
+        uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.K8S_HOST }}
           username: ${{ secrets.K8S_USER }}
